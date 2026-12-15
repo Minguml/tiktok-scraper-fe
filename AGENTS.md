@@ -15,3 +15,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## UI rules (shadcn/ui first)
+
+- Prefer shadcn/ui components by default. Whenever a suitable shadcn/ui component is available, use it instead of building a component from scratch.
+- Customize when necessary: extend or customize an existing component when the design needs custom styling, behaviour, interactions or business logic.
+- Don't reinvent buttons, dialogs, dropdowns, popovers, tooltips, inputs, tables or form controls when shadcn/ui has them.
+- Follow the project's design tokens, CSS variables, Tailwind conventions and component patterns.
+- Compose existing shadcn/ui components for complex UI instead of replacing their internals.
+- Don't add another UI component library.
+
+Decision order: 1) a fitting component already in `src/components/ui`? Reuse and customize it. 2) Otherwise add it with `npx shadcn@latest add <name>`. 3) Only if shadcn/ui can't reasonably do it, write a custom component in the same conventions.

@@ -1,0 +1,227 @@
+// Browser-side client. Every call goes through the /api/backend proxy.
+
+export type JobSource = "keyword" | "hashtag"
+export type JobStatus = "queued" | "running" | "paused" | "done" | "failed" | "cancelled"
+
+export interface JobParams {
+  /** Words a video must contain. Keyword jobs default to the search words. */
+  keywords: string | null
+  match_caption: boolean
+  match_hashtags: boolean
+  /** "YYYY-MM-DD" */
+  date_from: string | null
+  date_to: string | null
+  min_views: number | null
+  /** How many videos to look at before stopping. */
+  max_videos: number
+  /** Stop early after this many matches. */
+  max_results: number | null
+  include_comments: boolean
+  /** Per video; replies count toward it. */
+  comment_limit: number
+}
+
+export interface Job {
+  id: number
+  status: JobStatus
+  source: JobSource
+  query: string
+  params: JobParams
+  /** Videos looked at. */
+  scanned: number
+  /** Videos that passed the filter. */
+  matched: number
+  /** Comments and replies saved. */
+  comments: number
+  error: string | null
+  created_at: number
+  started_at: number | null
+  finished_at: number | null
+}
+
+export type NewJob = { source: JobSource; query: string } & Partial<JobParams>
+
+export interface Video {
+  id: string
+  desc: string
+  /** Unix seconds. */
+  createTime: number
+  textLanguage: string | null
+  hashtags: string[]
+  author: { uniqueId: string; nickname: string | null; signature: string | null; verified: boolean }
+  stats: {
+    playCount: number
+    diggCount: number
+    commentCount: number
+    shareCount: number
+    collectCount: number
+  }
+  poi: { name: string | null; address: string | null; city: string | null } | null
+  music: string | null
+  link: string
+  /** Comments and replies saved for this video. */
+  stored_comments: number
+  comments_fetched_at: number | null
+}
+
+export interface Comment {
+  cid: string
+  video_id: string
+  /** Set on a reply: the comment it answers. */
+  parent_cid: string | null
+  text: string
+  create_time: number
+  digg_count: number
+  reply_total: number
+  author_unique_id: string | null
+  author_nickname: string | null
+}
+
+export interface ThreadComment extends Comment {
+  replies: Comment[]
+}
+
+export interface JobComment extends Comment {
+  video_link: string
+}
+
+export interface Page<T> {
+  items: T[]
+  total: number
+  offset: number
+  limit: number
+}
+
+export interface Health {
+  ok: boolean
+  running_job: number | null
+  /** A TikTok re-login is running; jobs wait for it. */
+  logging_in: boolean
+}
+
+/** The TikTok account from the pytok pool (no secrets). */
+export interface TikTokAccount {
+  /** Login email / phone. */
+  username: string
+  /** TikTok @handle, known after the first login. */
+  handle: string | null
+  /** False once pytok decided the session is expired or broken. */
+  active: boolean
+  in_use: boolean
+  /** Why pytok marked it inactive. */
+  error: string | null
+  last_used: number | null
+  has_cookies: boolean
+}
+
+export type LoginState = "idle" | "pausing" | "running" | "succeeded" | "failed" | "cancelled"
+
+export interface LoginStatus {
+  state: LoginState
+  /** Signing in by hand in the browser window, rather than with the saved password. */
+  manual: boolean
+  message: string | null
+  started_at: number | null
+  finished_at: number | null
+  /** When the login gives up (Unix seconds). */
+  deadline: number | null
+}
+
+export interface AccountStatus {
+  /** null: no account in the pool, or more than one and none chosen. */
+  account: TikTokAccount | null
+  /** Set when the pool couldn't be read. */
+  account_error: string | null
+  login: LoginStatus
+  /** The job queue is held for the login. */
+  jobs_suspended: boolean
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const BASE = "/api/backend"
+
+function errorMessage(body: unknown, status: number): string {
+  const detail = (body as { detail?: unknown })?.detail
+  if (typeof detail === "string") return detail
+  if (Array.isArray(detail)) {
+    // FastAPI validation errors
+    return detail
+      .map((d: { loc?: unknown[]; msg?: string }) =>
+        [d.loc?.slice(1).join("."), d.msg?.replace(/^Value error, /, "")].filter(Boolean).join(": "),
+      )
+      .join("; ")
+  }
+  return `Request failed (${status})`
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(BASE + path, {
+    ...init,
+    headers: init?.body ? { "content-type": "application/json", ...init.headers } : init?.headers,
+    cache: "no-store",
+  })
+  const text = await res.text()
+  let body: unknown = null
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    body = text
+  }
+  if (!res.ok) throw new ApiError(res.status, errorMessage(body, res.status))
+  return body as T
+}
+
+function query(params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== null && v !== undefined && v !== "") q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? `?${s}` : ""
+}
+
+export type ExportFormat = "json" | "csv"
+
+export const api = {
+  health: () => request<Health>("/health"),
+
+  account: () => request<AccountStatus>("/account"),
+  /** Pause the jobs and sign the TikTok account in again in a browser window on the backend's computer. */
+  login: (manual: boolean) =>
+    request<AccountStatus>("/account/login", { method: "POST", body: JSON.stringify({ manual }) }),
+  cancelLogin: () => request<AccountStatus>("/account/login/cancel", { method: "POST" }),
+
+  createJob: (job: NewJob) => request<Job>("/jobs", { method: "POST", body: JSON.stringify(job) }),
+  jobs: (limit = 500) => request<Job[]>(`/jobs?limit=${limit}`),
+  job: (id: number) => request<Job>(`/jobs/${id}`),
+  pauseJob: (id: number) => request(`/jobs/${id}/pause`, { method: "POST" }),
+  resumeJob: (id: number) => request(`/jobs/${id}/resume`, { method: "POST" }),
+  cancelJob: (id: number) => request(`/jobs/${id}/cancel`, { method: "POST" }),
+  deleteJob: (id: number) => request(`/jobs/${id}`, { method: "DELETE" }),
+
+  jobVideos: (id: number, offset: number, limit: number) =>
+    request<Page<Video>>(`/jobs/${id}/videos${query({ offset, limit })}`),
+  /** All comments and replies of the job as one flat list; `q` ignores accents and case. */
+  jobComments: (id: number, opts: { offset: number; limit: number; q?: string; videoId?: string }) =>
+    request<Page<JobComment>>(
+      `/jobs/${id}/comments${query({ offset: opts.offset, limit: opts.limit, q: opts.q, video_id: opts.videoId })}`,
+    ),
+  /** A page of top-level comments, oldest first, each with all its replies. */
+  videoComments: (videoId: string, offset: number, limit: number) =>
+    request<Page<ThreadComment> & { total_with_replies: number }>(
+      `/videos/${encodeURIComponent(videoId)}/comments${query({ offset, limit })}`,
+    ),
+
+  exportUrl: (id: number, format: ExportFormat, comments = true) =>
+    `${BASE}/jobs/${id}/export${query({ format, comments: String(comments) })}`,
+  commentsExportUrl: (id: number, format: ExportFormat, q?: string) =>
+    `${BASE}/jobs/${id}/comments/export${query({ format, q })}`,
+}
