@@ -37,9 +37,74 @@ export interface Job {
   created_at: number
   started_at: number | null
   finished_at: number | null
+  /** "Send to Claude Code when the job is done", or null when off. */
+  claude_auto: ClaudeAuto | null
 }
 
-export type NewJob = { source: JobSource; query: string } & Partial<JobParams>
+export type NewJob = { source: JobSource; query: string; ask_claude?: boolean } & Partial<JobParams>
+
+/**
+ * waiting: job not done yet (also while paused/failed/cancelled) · queued: done, waiting for Claude Code
+ * to be free · sent: handed to Claude Code · skipped: not sent, see `reason`.
+ */
+export interface ClaudeAuto {
+  state: "waiting" | "queued" | "sent" | "skipped"
+  reason: string | null
+  at?: number
+}
+
+/** "" = Claude Code's default model. */
+export type ClaudeModel = "" | "opus" | "sonnet" | "haiku"
+
+export interface ClaudeStatus {
+  ready: boolean
+  installed: boolean
+  logged_in: boolean
+  auth_method: string | null
+  /** What to do to make it ready. */
+  problem: string | null
+  models: Record<string, string>
+  busy_with_job: number | null
+}
+
+export interface ClaudeSettings {
+  /** The saved prompt; "{query}" becomes the job's search term or hashtag. */
+  prompt: string
+  model: ClaudeModel
+}
+
+export interface ClaudeAnswer {
+  job_id: number
+  prompt: string
+  model: ClaudeModel
+  model_used: string | null
+  auto: boolean
+  answer: string
+  /** The answer with every [V3.C2] ID turned into a Markdown link to the TikTok video. */
+  markdown: string
+  /** How many parts the comments were sent in (1 = all at once). */
+  part_count: number
+  part_answers: string[]
+  videos: number
+  comments: number
+  created_at: number
+  duration_s: number
+}
+
+export interface ClaudeRun {
+  running: boolean
+  /** Claude Code is working on another job. */
+  busy_with_job: number | null
+  started_at: number | null
+  prompt: string | null
+  model: ClaudeModel | null
+  auto: boolean | null
+  phase: "starting" | "reading" | "combining" | null
+  part: number | null
+  parts: number | null
+  error: { code: string; message: string; at: number } | null
+  answer: ClaudeAnswer | null
+}
 
 export interface Video {
   id: string
@@ -219,6 +284,19 @@ export const api = {
     request<Page<ThreadComment> & { total_with_replies: number }>(
       `/videos/${encodeURIComponent(videoId)}/comments${query({ offset, limit })}`,
     ),
+
+  claudeStatus: () => request<ClaudeStatus>("/claude/status"),
+  claudeSettings: () => request<ClaudeSettings>("/claude/settings"),
+  saveClaudeSettings: (settings: ClaudeSettings) =>
+    request<ClaudeSettings>("/claude/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  claudeRun: (id: number) => request<ClaudeRun>(`/jobs/${id}/claude`),
+  /** Send all the job's comments and the prompt to Claude Code; poll claudeRun for the answer. */
+  askClaude: (id: number, prompt: string, model: ClaudeModel) =>
+    request<ClaudeRun>(`/jobs/${id}/claude`, { method: "POST", body: JSON.stringify({ prompt, model }) }),
+  cancelClaude: (id: number) => request(`/jobs/${id}/claude/cancel`, { method: "POST" }),
+  setClaudeAuto: (id: number, enabled: boolean) =>
+    request<Job>(`/jobs/${id}/claude/auto`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  claudeAnswerUrl: (id: number) => `${BASE}/jobs/${id}/claude/answer.md`,
 
   exportUrl: (id: number, format: ExportFormat, comments = true) =>
     `${BASE}/jobs/${id}/export${query({ format, comments: String(comments) })}`,

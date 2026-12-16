@@ -15,6 +15,21 @@ export function formatNumber(n?: number | null): string {
   return n.toLocaleString()
 }
 
+/** Keeps only the digits of what was typed: "1,234abc" -> "1234". */
+export function digitsOnly(text: string): string {
+  return text.replace(/\D/g, "")
+}
+
+/**
+ * Shows a typed whole number with thousands separators, for number inputs
+ * that format as you type: "1234567" -> "1,234,567" (separator follows the
+ * browser's locale). Anything that isn't a digit is dropped; empty stays empty.
+ */
+export function formatDigits(text: string): string {
+  const digits = digitsOnly(text).replace(/^0+(?=\d)/, "")
+  return digits ? Number(digits).toLocaleString() : ""
+}
+
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 })
 
 /** 1234567 -> "1.2M" */

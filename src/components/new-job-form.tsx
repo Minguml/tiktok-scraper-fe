@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useLocalStorage } from "@/hooks/use-local-storage"
 import { api, type JobSource, type NewJob } from "@/lib/api"
-import { errorText } from "@/lib/format"
+import { digitsOnly, errorText, formatDigits } from "@/lib/format"
 
 /** Text fields are kept as typed; empty number fields mean "use the backend default". */
 interface FormState {
@@ -30,6 +30,8 @@ interface FormState {
   max_results: string
   include_comments: boolean
   comment_limit: string
+  /** Send the comments to Claude Code with the saved prompt when the job is done. */
+  ask_claude?: boolean
 }
 
 const DEFAULTS: FormState = {
@@ -45,6 +47,7 @@ const DEFAULTS: FormState = {
   max_results: "",
   include_comments: true,
   comment_limit: "",
+  ask_claude: false,
 }
 
 const num = (s: string) => (s.trim() === "" ? undefined : Number(s))
@@ -63,6 +66,7 @@ function toJob(f: FormState): NewJob {
     max_results: num(f.max_results),
     include_comments: f.include_comments,
     comment_limit: num(f.comment_limit),
+    ask_claude: f.include_comments && !!f.ask_claude,
   }
 }
 
@@ -85,6 +89,9 @@ export function NewJobForm() {
       router.push(`/jobs/${job.id}`)
     } catch (err) {
       toast.error(errorText(err))
+    } finally {
+      // Always clear, also on success: with cacheComponents this page stays
+      // mounted after router.push, so a leftover "busy" would greet you on return.
       setSubmitting(false)
     }
   }
@@ -179,11 +186,13 @@ export function NewJobForm() {
                 <Label htmlFor="min_views">Minimum views</Label>
                 <Input
                   id="min_views"
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
                   placeholder="No minimum"
-                  value={form.min_views}
-                  onChange={(e) => set("min_views", e.target.value)}
+                  // Stored as plain digits; shown with thousands separators.
+                  value={formatDigits(form.min_views)}
+                  onChange={(e) => set("min_views", digitsOnly(e.target.value))}
                 />
               </div>
             </div>
@@ -248,6 +257,21 @@ export function NewJobForm() {
                 />
                 <p className="text-xs text-muted-foreground">Replies count toward this.</p>
               </div>
+            )}
+            {form.include_comments && (
+              <Label className="items-start font-normal">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={!!form.ask_claude}
+                  onCheckedChange={(v) => set("ask_claude", v === true)}
+                />
+                <span>
+                  Send the comments to Claude Code when the job is done
+                  <span className="block text-xs text-muted-foreground">
+                    Uses the prompt saved on the job page&apos;s Claude tab.
+                  </span>
+                </span>
+              </Label>
             )}
           </section>
         </CardContent>

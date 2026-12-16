@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation"
 import { useState } from "react"
 import { toast } from "sonner"
 
+import { ClaudeAnalysis } from "@/components/claude-analysis"
 import { CommentsTable } from "@/components/comments-table"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { StatusBadge } from "@/components/status-badge"
@@ -256,6 +257,7 @@ export function JobView() {
         <TabsList>
           <TabsTrigger value="videos">Videos ({formatNumber(job.matched)})</TabsTrigger>
           {showComments && <TabsTrigger value="comments">Comments ({formatNumber(job.comments)})</TabsTrigger>}
+          {showComments && <TabsTrigger value="claude">Ask Claude</TabsTrigger>}
         </TabsList>
         <TabsContent value="videos" className="mt-4">
           <VideosTable jobId={jobId} version={version} />
@@ -263,6 +265,11 @@ export function JobView() {
         {showComments && (
           <TabsContent value="comments" className="mt-4">
             <CommentsTable jobId={jobId} version={version} />
+          </TabsContent>
+        )}
+        {showComments && (
+          <TabsContent value="claude" className="mt-4">
+            <ClaudeAnalysis job={job} />
           </TabsContent>
         )}
       </Tabs>

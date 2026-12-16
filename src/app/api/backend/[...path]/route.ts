@@ -14,7 +14,7 @@ const BACKEND_URL = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace
 const API_TOKEN = process.env.BACKEND_API_TOKEN
 
 // Only these top-level backend paths may be reached through the proxy.
-const ALLOWED_ROOTS = new Set(["health", "jobs", "videos", "account"])
+const ALLOWED_ROOTS = new Set(["health", "jobs", "videos", "account", "claude"])
 
 // Response headers worth passing back (downloads need the last two).
 const PASS_HEADERS = ["content-type", "content-disposition", "cache-control"]
