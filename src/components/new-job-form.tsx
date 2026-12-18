@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation"
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
+import { ClaudePromptFields, useClaudePrompt } from "@/components/claude-prompt"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -75,6 +76,7 @@ export function NewJobForm() {
   const router = useRouter()
   const [form, setForm] = useLocalStorage<FormState>("new-job-form", DEFAULTS)
   const [submitting, setSubmitting] = useState(false)
+  const claudePrompt = useClaudePrompt()
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
 
   const hashtag = form.source === "hashtag"
@@ -84,6 +86,8 @@ export function NewJobForm() {
     e.preventDefault()
     setSubmitting(true)
     try {
+      // The job sends the saved prompt, so save a prompt that was changed here but not saved.
+      if (toJob(form).ask_claude && claudePrompt.changed && !(await claudePrompt.save())) return
       const job = await api.createJob(toJob(form))
       toast.success(`Job #${job.id} queued`)
       router.push(`/jobs/${job.id}`)
@@ -259,19 +263,30 @@ export function NewJobForm() {
               </div>
             )}
             {form.include_comments && (
-              <Label className="items-start font-normal">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={!!form.ask_claude}
-                  onCheckedChange={(v) => set("ask_claude", v === true)}
-                />
-                <span>
-                  Send the comments to Claude Code when the job is done
-                  <span className="block text-xs text-muted-foreground">
-                    Uses the prompt saved on the job page&apos;s Claude tab.
+              <div className="space-y-3 rounded-md border p-4">
+                <Label className="items-start font-normal">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={!!form.ask_claude}
+                    onCheckedChange={(v) => set("ask_claude", v === true)}
+                  />
+                  <span>
+                    Send the comments to Claude Code when the job is done
+                    <span className="block text-xs text-muted-foreground">
+                      Uses the saved prompt below. It&apos;s the same prompt as on the job page&apos;s Claude tab, and
+                      unsaved changes are saved when you start the job.
+                    </span>
                   </span>
-                </span>
-              </Label>
+                </Label>
+                <div className="space-y-2">
+                  <Label htmlFor="new-job-claude-prompt">Claude prompt</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Saved for every job. Write it in the language you want the answer in. {"{query}"} becomes the
+                    job&apos;s search term or hashtag.
+                  </p>
+                  <ClaudePromptFields state={claudePrompt} idPrefix="new-job-claude" rows={6} />
+                </div>
+              </div>
             )}
           </section>
         </CardContent>

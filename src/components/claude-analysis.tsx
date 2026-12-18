@@ -5,38 +5,25 @@ import {
   DownloadIcon,
   Loader2Icon,
   RefreshCwIcon,
-  SaveIcon,
   SparklesIcon,
   SquareIcon,
   TriangleAlertIcon,
-  Undo2Icon,
 } from "lucide-react"
 import { Fragment, useEffect, useState } from "react"
 import { toast } from "sonner"
 
+import { ClaudePromptFields, useClaudePrompt } from "@/components/claude-prompt"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
 import { usePoll } from "@/hooks/use-poll"
-import { api, type ClaudeModel, type ClaudeRun, type Job } from "@/lib/api"
+import { api, type ClaudeRun, type Job } from "@/lib/api"
 import { errorText, formatNumber, formatTime } from "@/lib/format"
 
 // "[V3.C2](https://…)" as written by the backend.
 const LINK = /\[(V\d+(?:\.[CR]\d+)*)\]\((https?:\/\/[^\s)]+)\)/g
-
-// Radix Select can't hold "" as a value, so the default model is "default" here.
-const MODELS: { value: string; label: string }[] = [
-  { value: "default", label: "Claude Code's default model" },
-  { value: "opus", label: "Opus" },
-  { value: "sonnet", label: "Sonnet" },
-  { value: "haiku", label: "Haiku" },
-]
-const toSelect = (m: ClaudeModel) => m || "default"
-const toApi = (v: string) => (v === "default" ? "" : v) as ClaudeModel
 
 /** Text with "[ID](url)" links shown as clickable IDs. */
 function LinkedText({ markdown }: { markdown: string }) {
@@ -110,10 +97,7 @@ function autoText(job: Job, run: ClaudeRun | null): string {
 /** The job page's Claude tab: the saved prompt, Ask Claude Code, progress and the latest answer. */
 export function ClaudeAnalysis({ job }: { job: Job }) {
   const status = usePoll(api.claudeStatus, null)
-  const settings = usePoll(api.claudeSettings, null)
-  // What's in the box; null = untouched, so it shows the saved prompt.
-  const [draft, setDraft] = useState<{ prompt: string; model: ClaudeModel } | null>(null)
-  const [saving, setSaving] = useState(false)
+  const promptState = useClaudePrompt()
   const [asking, setAsking] = useState(false)
   const [toggling, setToggling] = useState(false)
 
@@ -140,27 +124,10 @@ export function ClaudeAnalysis({ job }: { job: Job }) {
     if (autoState === "queued" || autoState === "sent") setPolling(true)
   }
 
-  const saved = settings.data
-  const prompt = draft?.prompt ?? saved?.prompt ?? ""
-  const model = draft?.model ?? saved?.model ?? ""
-  const changed = !!saved && (prompt.trim() !== saved.prompt || model !== saved.model)
+  const { prompt, model, changed } = promptState
   const hasComments = job.comments > 0
   const jobOpen = job.status !== "done"
   const autoOn = !!job.claude_auto && job.claude_auto.state !== "skipped"
-
-  async function save() {
-    setSaving(true)
-    try {
-      await api.saveClaudeSettings({ prompt: prompt.trim(), model })
-      await settings.refresh()
-      setDraft(null)
-      toast.success("Prompt saved")
-    } catch (e) {
-      toast.error(errorText(e))
-    } finally {
-      setSaving(false)
-    }
-  }
 
   async function ask() {
     setAsking(true)
@@ -216,45 +183,7 @@ export function ClaudeAnalysis({ job }: { job: Job }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Textarea
-            id="claude-prompt"
-            rows={10}
-            value={prompt}
-            disabled={!saved}
-            onChange={(e) => setDraft({ prompt: e.target.value, model })}
-            placeholder={
-              saved
-                ? "e.g. What do people complain about in these comments about {query}? Group the complaints and " +
-                  "say how many comments mention each one."
-                : "Loading the saved prompt…"
-            }
-          />
-          <div className="space-y-2">
-            <Label htmlFor="claude-model">Model</Label>
-            <Select value={toSelect(model)} onValueChange={(v) => setDraft({ prompt, model: toApi(v) })}>
-              <SelectTrigger id="claude-model" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MODELS.map((m) => (
-                  <SelectItem key={m.value} value={m.value}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={save} disabled={saving || !changed}>
-              <SaveIcon /> {saving ? "Saving…" : "Save prompt"}
-            </Button>
-            {changed && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)} disabled={saving}>
-                <Undo2Icon /> Back to saved
-              </Button>
-            )}
-          </div>
-          {settings.error && <p className="text-sm text-destructive">{settings.error}</p>}
+          <ClaudePromptFields state={promptState} idPrefix="claude" />
 
           {(job.claude_auto || jobOpen) && (
             <div className="flex items-center justify-between gap-4 rounded-md border p-3">
