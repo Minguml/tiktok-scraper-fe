@@ -177,6 +177,8 @@ export interface TikTokAccount {
   error: string | null
   last_used: number | null
   has_cookies: boolean
+  /** False when it was added by signing in by hand; logging in again is then by hand too. */
+  has_password: boolean
 }
 
 export type LoginState = "idle" | "pausing" | "running" | "succeeded" | "failed" | "cancelled"
@@ -185,6 +187,8 @@ export interface LoginStatus {
   state: LoginState
   /** Signing in by hand in the browser window, rather than with the saved password. */
   manual: boolean
+  /** A new account is being added, rather than the current one signed in again. */
+  adding: boolean
   message: string | null
   started_at: number | null
   finished_at: number | null
@@ -193,9 +197,9 @@ export interface LoginStatus {
 }
 
 export interface AccountStatus {
-  /** null: no account in the pool, or more than one and none chosen. */
+  /** null: no account yet, or see account_error. */
   account: TikTokAccount | null
-  /** Set when the pool couldn't be read. */
+  /** Set when the pool couldn't be read, or has several accounts and none chosen. */
   account_error: string | null
   login: LoginStatus
   /** The job queue is held for the login. */
@@ -259,6 +263,15 @@ export const api = {
   health: () => request<Health>("/health"),
 
   account: () => request<AccountStatus>("/account"),
+  /**
+   * Add a TikTok account and sign it in, in a browser window on the backend's computer. It replaces
+   * the current account once signed in. Without a password you sign in by hand in that window.
+   */
+  addAccount: (username: string, password: string | null) =>
+    request<AccountStatus>("/account", {
+      method: "POST",
+      body: JSON.stringify({ username, password, manual: password === null }),
+    }),
   /** Pause the jobs and sign the TikTok account in again in a browser window on the backend's computer. */
   login: (manual: boolean) =>
     request<AccountStatus>("/account/login", { method: "POST", body: JSON.stringify({ manual }) }),

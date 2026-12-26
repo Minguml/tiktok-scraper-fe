@@ -1,12 +1,13 @@
 "use client"
 
 import { CircleAlertIcon, LoaderCircleIcon, LogInIcon } from "lucide-react"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
@@ -18,21 +19,33 @@ import { errorText, formatTime } from "@/lib/format"
 const BUSY: LoginState[] = ["pausing", "running"]
 
 /**
- * Header button for the TikTok account: shows whether its session works and
- * signs it in again (in a browser window on the backend's computer) when
+ * Header button for the TikTok account: adds it, shows whether its session
+ * works, and signs it in again (in a browser window on the backend's computer) when
  * TikTok has expired it. Jobs pause for the login and carry on after.
  */
 export function AccountStatus() {
   const [open, setOpen] = useState(false)
   const [manual, setManual] = useState(false)
   const [sending, setSending] = useState(false)
-  const switchId = useId()
+  // Filling in a different account to replace the current one.
+  const [switching, setSwitching] = useState(false)
+  // Kept here so a failed login doesn't lose it.
+  const [username, setUsername] = useState("")
 
   // Poll fast only while a login runs.
   const [fast, setFast] = useState(false)
   const { data, error, refresh } = usePoll(api.account, fast ? 2_000 : 30_000)
   const busy = !!data && BUSY.includes(data.login.state)
   if (data && busy !== fast) setFast(busy)
+
+  // Leave the form once the account it added is signed in.
+  const [addedAt, setAddedAt] = useState<number | null>(null)
+  const lastAdded = data?.login.adding && data.login.state === "succeeded" ? data.login.finished_at : null
+  if (lastAdded && lastAdded !== addedAt) {
+    setAddedAt(lastAdded)
+    setSwitching(false)
+    setUsername("")
+  }
 
   // Tell the user how a login ended, even with the popover closed.
   const lastState = useRef<LoginState | null>(null)
@@ -64,10 +77,13 @@ export function AccountStatus() {
 
   const account = data.account
   const needsLogin = !account || !account.active
+  const byHand = manual || account?.has_password === false
   const label = busy
     ? "Logging in…"
     : !account
-      ? "No TikTok account"
+      ? data.account_error
+        ? "TikTok account problem"
+        : "Log in to TikTok"
       : account.active
         ? `@${account.handle ?? account.username}`
         : "TikTok login needed"
@@ -75,9 +91,11 @@ export function AccountStatus() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant={needsLogin && !busy ? "destructive" : "outline"} size="sm" className="gap-1.5">
+        <Button variant={busy || !needsLogin ? "outline" : account || data.account_error ? "destructive" : "default"} size="sm" className="gap-1.5">
           {busy ? (
             <LoaderCircleIcon className="animate-spin" />
+          ) : !account && !data.account_error ? (
+            <LogInIcon />
           ) : needsLogin ? (
             <CircleAlertIcon />
           ) : (
@@ -98,6 +116,8 @@ export function AccountStatus() {
                 Session:{" "}
                 {account.active ? (
                   <span className="text-emerald-600">working</span>
+                ) : !account.has_cookies ? (
+                  "not signed in yet"
                 ) : (
                   <span className="text-destructive">expired or signed out</span>
                 )}
@@ -107,8 +127,7 @@ export function AccountStatus() {
             </div>
           ) : (
             <p className="text-muted-foreground">
-              {data.account_error ??
-                "No account found in the pytok pool. Add one with the pytok CLI (see backend/README.md)."}
+              {data.account_error ?? "Add the account to scrape with. You only need to do this once."}
             </p>
           )}
         </div>
@@ -131,30 +150,148 @@ export function AccountStatus() {
           <Button variant="outline" className="w-full" disabled={sending} onClick={() => run(api.cancelLogin)}>
             Cancel login
           </Button>
+        ) : data.account_error ? null : !account || switching ? (
+          <AddAccountForm
+            username={username}
+            onUsernameChange={setUsername}
+            manual={manual}
+            onManualChange={setManual}
+            sending={sending}
+            replaces={account ? (account.handle ? `@${account.handle}` : account.username) : null}
+            onSubmit={(password) => run(() => api.addAccount(username, password))}
+            onBack={account ? () => setSwitching(false) : undefined}
+          />
         ) : (
           <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-0.5">
-                <Label htmlFor={switchId}>Sign in by hand</Label>
-                <p className="text-xs text-muted-foreground">
-                  Type the password and solve the captcha yourself in the window that opens. Use this if the
-                  automatic login gets stuck on a captcha.
-                </p>
-              </div>
-              <Switch id={switchId} checked={manual} onCheckedChange={setManual} />
-            </div>
-            <Button className="w-full" disabled={sending || !account} onClick={() => run(() => api.login(manual))}>
+            <ManualSwitch checked={byHand} onCheckedChange={setManual} disabled={!account.has_password} />
+            <Button className="w-full" disabled={sending} onClick={() => run(() => api.login(byHand))}>
               <LogInIcon />
               {sending ? "Starting…" : "Log in to TikTok again"}
             </Button>
-            <p className="text-xs text-muted-foreground">
-              A TikTok window opens on the computer running the backend. A running job pauses until the login
-              ends.
-            </p>
+            <Button variant="outline" className="w-full" disabled={sending} onClick={() => setSwitching(true)}>
+              Use a different account
+            </Button>
+            <WindowNote />
           </div>
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+function AddAccountForm({
+  username,
+  onUsernameChange,
+  manual,
+  onManualChange,
+  sending,
+  replaces,
+  onSubmit,
+  onBack,
+}: {
+  username: string
+  onUsernameChange: (value: string) => void
+  manual: boolean
+  onManualChange: (value: boolean) => void
+  sending: boolean
+  /** The current account, which the new one takes the place of. */
+  replaces: string | null
+  /** `null`: sign in by hand. */
+  onSubmit: (password: string | null) => void
+  onBack?: () => void
+}) {
+  const usernameId = useId()
+  const passwordId = useId()
+  const [password, setPassword] = useState("")
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    onSubmit(manual ? null : password)
+  }
+
+  return (
+    <form className="space-y-3" onSubmit={submit}>
+      <div className="space-y-1.5">
+        <Label htmlFor={usernameId}>TikTok email or username</Label>
+        <Input
+          id={usernameId}
+          value={username}
+          onChange={(e) => onUsernameChange(e.target.value)}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={254}
+          required
+        />
+      </div>
+      {!manual && (
+        <div className="space-y-1.5">
+          <Label htmlFor={passwordId}>Password</Label>
+          <Input
+            id={passwordId}
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            maxLength={256}
+            required
+          />
+          <p className="text-xs text-muted-foreground">
+            Saved unencrypted on the backend&apos;s computer, so it can log in again later. Sign in by hand to
+            not save it.
+          </p>
+        </div>
+      )}
+      <ManualSwitch checked={manual} onCheckedChange={onManualChange} />
+      <Button type="submit" className="w-full" disabled={sending}>
+        <LogInIcon />
+        {sending ? "Starting…" : "Log in to TikTok"}
+      </Button>
+      {onBack && (
+        <Button type="button" variant="outline" className="w-full" disabled={sending} onClick={onBack}>
+          Back
+        </Button>
+      )}
+      {replaces && (
+        <p className="text-xs text-muted-foreground">
+          Replaces {replaces}, which stays in use if this login fails.
+        </p>
+      )}
+      <WindowNote />
+    </form>
+  )
+}
+
+function ManualSwitch({
+  checked,
+  onCheckedChange,
+  disabled,
+}: {
+  checked: boolean
+  onCheckedChange: (value: boolean) => void
+  disabled?: boolean
+}) {
+  const id = useId()
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="space-y-0.5">
+        <Label htmlFor={id}>Sign in by hand</Label>
+        <p className="text-xs text-muted-foreground">
+          {disabled
+            ? "This account has no saved password, so you sign in yourself in the window that opens."
+            : "Type the password and solve the captcha yourself in the window that opens. Use this if the automatic login gets stuck on a captcha."}
+        </p>
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
+    </div>
+  )
+}
+
+function WindowNote() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      A TikTok window opens on the computer running the backend. A running job pauses until the login ends.
+    </p>
   )
 }
 
