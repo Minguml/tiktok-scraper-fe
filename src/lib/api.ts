@@ -43,6 +43,24 @@ export interface Job {
 
 export type NewJob = { source: JobSource; query: string; ask_claude?: boolean } & Partial<JobParams>
 
+/** Saved settings for the new-job form. null = left empty. */
+export type PresetSettings = Omit<JobParams, "max_videos" | "comment_limit"> & {
+  source: JobSource
+  /** May be "" in a preset. */
+  query: string
+  max_videos: number | null
+  comment_limit: number | null
+  ask_claude: boolean
+}
+
+export interface Preset {
+  id: number
+  name: string
+  settings: PresetSettings
+  created_at: number
+  updated_at: number
+}
+
 /**
  * waiting: job not done yet (also while paused/failed/cancelled) · queued: done, waiting for Claude Code
  * to be free · sent: handed to Claude Code · skipped: not sent, see `reason`.
@@ -284,6 +302,15 @@ export const api = {
   resumeJob: (id: number) => request(`/jobs/${id}/resume`, { method: "POST" }),
   cancelJob: (id: number) => request(`/jobs/${id}/cancel`, { method: "POST" }),
   deleteJob: (id: number) => request(`/jobs/${id}`, { method: "DELETE" }),
+
+  /** By name. */
+  presets: () => request<Preset[]>("/presets"),
+  createPreset: (name: string, settings: NewJob | PresetSettings) =>
+    request<Preset>("/presets", { method: "POST", body: JSON.stringify({ name, settings }) }),
+  /** Replaces the name and all settings. */
+  updatePreset: (id: number, name: string, settings: NewJob | PresetSettings) =>
+    request<Preset>(`/presets/${id}`, { method: "PUT", body: JSON.stringify({ name, settings }) }),
+  deletePreset: (id: number) => request(`/presets/${id}`, { method: "DELETE" }),
 
   jobVideos: (id: number, offset: number, limit: number) =>
     request<Page<Video>>(`/jobs/${id}/videos${query({ offset, limit })}`),

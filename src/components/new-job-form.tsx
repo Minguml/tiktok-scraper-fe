@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { ClaudePromptFields, useClaudePrompt } from "@/components/claude-prompt"
+import { JobPresets } from "@/components/job-presets"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,7 +15,7 @@ import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useLocalStorage } from "@/hooks/use-local-storage"
-import { api, type JobSource, type NewJob } from "@/lib/api"
+import { api, type JobSource, type NewJob, type Preset } from "@/lib/api"
 import { digitsOnly, errorText, formatDigits } from "@/lib/format"
 
 /** Text fields are kept as typed; empty number fields mean "use the backend default". */
@@ -56,7 +57,7 @@ const num = (s: string) => (s.trim() === "" ? undefined : Number(s))
 function toJob(f: FormState): NewJob {
   return {
     source: f.source,
-    query: f.query,
+    query: f.query.trim(),
     keywords: f.keywords.trim() || undefined,
     match_caption: f.match_caption,
     match_hashtags: f.match_hashtags,
@@ -71,16 +72,55 @@ function toJob(f: FormState): NewJob {
   }
 }
 
+function fromPreset({ settings: s }: Preset): FormState {
+  const text = (v: string | number | null) => (v === null ? "" : String(v))
+  return {
+    source: s.source,
+    query: s.query,
+    keywords: text(s.keywords),
+    match_caption: s.match_caption,
+    match_hashtags: s.match_hashtags,
+    date_from: text(s.date_from),
+    date_to: text(s.date_to),
+    min_views: text(s.min_views),
+    max_videos: text(s.max_videos),
+    max_results: text(s.max_results),
+    include_comments: s.include_comments,
+    comment_limit: text(s.comment_limit),
+    ask_claude: s.ask_claude,
+  }
+}
+
+const sameSettings = (a: FormState, b: FormState) => JSON.stringify(toJob(a)) === JSON.stringify(toJob(b))
+
 /** The new-scrape form. Your last settings are remembered in this browser. */
 export function NewJobForm() {
   const router = useRouter()
   const [form, setForm] = useLocalStorage<FormState>("new-job-form", DEFAULTS)
+  const [presetId, setPresetId] = useLocalStorage<number | null>("new-job-preset", null)
   const [submitting, setSubmitting] = useState(false)
   const claudePrompt = useClaudePrompt()
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
 
   const hashtag = form.source === "hashtag"
   const keywordCheck = Boolean(form.keywords.trim()) || !hashtag
+
+  function loadPreset(preset: Preset) {
+    const before = { form, presetId }
+    const next = fromPreset(preset)
+    setForm(next)
+    setPresetId(preset.id)
+    if (sameSettings(form, next)) return
+    toast(`Form filled from "${preset.name}"`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          setForm(before.form)
+          setPresetId(before.presetId)
+        },
+      },
+    })
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -110,6 +150,16 @@ export function NewJobForm() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          <JobPresets
+            settings={toJob(form)}
+            selectedId={presetId}
+            onSelect={setPresetId}
+            onLoad={loadPreset}
+            isChanged={(preset) => !sameSettings(form, fromPreset(preset))}
+          />
+
+          <Separator />
+
           <section className="space-y-3">
             <Tabs value={form.source} onValueChange={(v) => set("source", v as JobSource)}>
               <TabsList>
@@ -291,7 +341,15 @@ export function NewJobForm() {
           </section>
         </CardContent>
         <CardFooter className="justify-between gap-2">
-          <Button type="button" variant="ghost" onClick={() => setForm(DEFAULTS)} disabled={submitting}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={submitting}
+            onClick={() => {
+              setForm(DEFAULTS)
+              setPresetId(null)
+            }}
+          >
             Reset
           </Button>
           <Button type="submit" disabled={submitting || !form.query.trim()}>
